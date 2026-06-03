@@ -486,27 +486,7 @@ function App() {
                       Traditional steam/nuclear baseload plants should maintain steady generation while batteries or pumped storage can charge during low-demand hours.
                     </div>
                   </div>
-
-                  <div className="insight-block">
-                    <h4>⛅ Weather Impact</h4>
-                    <div className="stat-row">
-                      <span className="stat-label">Weather Correlation</span>
-                      <span className="stat-value" style={{ color: 'var(--color-temp)' }}>Direct Positive</span>
-                    </div>
-                    <div className="stat-row">
-                      <span className="stat-label">Peak Humidity Level</span>
-                      <span className="stat-value">
-                        {Math.max(...forecastData.map(d => d.predictedHumidity)).toFixed(1)} %
-                      </span>
-                    </div>
-                    <div className="stat-row">
-                      <span className="stat-label">Diurnal Temperature Swing</span>
-                      <span className="stat-value">{(summary.maxTemp - summary.minTemp).toFixed(1)} °C</span>
-                    </div>
-                    <div style={{ marginTop: '16px', fontSize: '13px', color: 'var(--text-muted)', lineHeight: '1.5' }}>
-                      <strong>Operational Insight:</strong> The ML model links temperature rises directly to increased cooling loads (HVAC). A temperature swing of {(summary.maxTemp - summary.minTemp).toFixed(1)}°C suggests moderate cooling activation requirements in peak hours.
-                    </div>
-                  </div>
+                  
                 </div>
               </div>
             )}

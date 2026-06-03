@@ -47,7 +47,7 @@ public class DemandForecastingService {
         this.humidityModel = XGBoost.loadModel(new ClassPathResource("models/weather_humidity.json").getInputStream());
         this.demandModel = XGBoost.loadModel(new ClassPathResource("models/xgb_demand_model.json").getInputStream());
 
-        loadFullHistoricalData("models/electricity_demand_2020_2025.csv");
+        loadFullHistoricalData("models/souther_weather_avg_and_demand_2019_2024.csv");
     }
 
     private void loadFullHistoricalData(String resourcePath) throws Exception {
@@ -66,7 +66,7 @@ public class DemandForecastingService {
                 String[] values = line.split(",");
 
                 String dateStr = values[0];
-                float demand = Float.parseFloat(values[6]); // Column 6 is demand_mw
+                float demand = Float.parseFloat(values[5]); // Column 6 is demand_mw
 
                 // 1. Store exact historical demand
                 historicalDemandDb.put(dateStr, demand);
@@ -163,30 +163,8 @@ public class DemandForecastingService {
 
         boolean isPast = daysBetween < 0;
         boolean useForecastApi = (daysBetween >= 0 && daysBetween <= 16);
-        OpenMeteoResponse apiWeather = null;
 
-        if (isPast) {
-            // Tier 1: Target is in the past -> Get actual historical weather
-            String archiveUrl = String.format(
-                    "https://archive-api.open-meteo.com/v1/archive?latitude=17.3850&longitude=78.4867&hourly=temperature_2m,relative_humidity_2m&start_date=%s&end_date=%s",
-                    targetDate.toString(), targetDate.toString()
-            );
-            System.out.println("Target is in the past. Fetching actual weather from Archive API: " + archiveUrl);
-            apiWeather = restTemplate.getForObject(archiveUrl, OpenMeteoResponse.class);
-
-        } else if (useForecastApi) {
-            // Tier 2: Target is within 16 days -> Get physics-based forecast
-            String forecastUrl = String.format(
-                    "https://api.open-meteo.com/v1/forecast?latitude=17.3850&longitude=78.4867&hourly=temperature_2m,relative_humidity_2m&start_date=%s&end_date=%s",
-                    targetDate.toString(), targetDate.toString()
-            );
-            System.out.println("Target within 16 days. Fetching weather from Forecast API: " + forecastUrl);
-            apiWeather = restTemplate.getForObject(forecastUrl, OpenMeteoResponse.class);
-
-        } else {
-            // Tier 3: Target is far future -> Fall back to XGBoost Weather Models
-            System.out.println("Target date > 16 days. Using ML Models for weather prediction...");
-        }
+        List<OpenMeteoResponse> apiWeatherList = getSouthernWeatherAverate(isPast,useForecastApi,targetDate);
 
         // --- 3. RECURSIVE FORECASTING LOOP ---
         for (int h = 0; h < 24; h++) {
@@ -206,9 +184,9 @@ public class DemandForecastingService {
             float predHum;
 
             // Apply Weather Strategy (Use API if it was fetched successfully)
-            if ((isPast || useForecastApi) && apiWeather != null && apiWeather.hourly != null) {
-                predTemp = apiWeather.hourly.temperature_2m.get(h);
-                predHum = apiWeather.hourly.relative_humidity_2m.get(h);
+            if ((isPast || useForecastApi) && !apiWeatherList.isEmpty() ) {
+                predTemp = getAverageOfWeather( apiWeatherList, true, h );
+                predHum = getAverageOfWeather( apiWeatherList, false, h );
             } else {
                 // Generate Weather via ML
                 float[] weatherInput = new float[]{
@@ -250,6 +228,61 @@ public class DemandForecastingService {
         }
 
         return dailyForecast;
+    }
+
+    private float getAverageOfWeather(List<OpenMeteoResponse> apiWeatherList, boolean temperature, int h) {
+        float average = 0;
+        for (OpenMeteoResponse openMeteoResponse : apiWeatherList) {
+            if( temperature ){
+                average += openMeteoResponse.hourly.temperature_2m.get(h);
+            }
+            else{
+                average += openMeteoResponse.hourly.relative_humidity_2m.get(h);
+            }
+        }
+        return average/apiWeatherList.size();
+    }
+
+    private static final double[][] SOUTH_CITIES = {
+            {17.3850, 78.4867}, // Hyderabad
+            {12.9716, 77.5946}, // Bengaluru
+            {13.0827, 80.2707}, // Chennai
+            {9.9312, 76.2673},  // Kochi
+            {17.6868, 83.2185}  // Visakhapatnam
+    };
+
+    private List<OpenMeteoResponse> getSouthernWeatherAverate(boolean isPast, boolean useForecastApi, LocalDate targetDate) {
+
+
+
+        List<OpenMeteoResponse> apiWeatherList = new ArrayList<>();
+        for( int city = 0; city < SOUTH_CITIES.length; city++ ){
+            OpenMeteoResponse apiWeather = null;
+            if (isPast) {
+                // Tier 1: Target is in the past -> Get actual historical weather
+                String archiveUrl = String.format(
+                        "https://archive-api.open-meteo.com/v1/archive?latitude=" + SOUTH_CITIES[city][0] +"&longitude=" + SOUTH_CITIES[city][1] +"&hourly=temperature_2m,relative_humidity_2m&start_date=%s&end_date=%s",
+                        targetDate.toString(), targetDate.toString()
+                );
+                System.out.println("Target is in the past. Fetching actual weather from Archive API: " + archiveUrl);
+                apiWeather = restTemplate.getForObject(archiveUrl, OpenMeteoResponse.class);
+
+            } else if (useForecastApi) {
+                // Tier 2: Target is within 16 days -> Get physics-based forecast
+                String forecastUrl = String.format(
+                        "https://api.open-meteo.com/v1/forecast?latitude=" + SOUTH_CITIES[city][0] +"&longitude=" + SOUTH_CITIES[city][1] +"&hourly=temperature_2m,relative_humidity_2m&start_date=%s&end_date=%s",
+                        targetDate.toString(), targetDate.toString()
+                );
+                System.out.println("Target within 16 days. Fetching weather from Forecast API: " + forecastUrl);
+                apiWeather = restTemplate.getForObject(forecastUrl, OpenMeteoResponse.class);
+
+            } else {
+                // Tier 3: Target is far future -> Fall back to XGBoost Weather Models
+                System.out.println("Target date > 16 days. Using ML Models for weather prediction...");
+            }
+            apiWeatherList.add( apiWeather );
+        }
+        return apiWeatherList;
     }
 
     private float predictSingleRow(Booster model, float[] features) throws XGBoostError {
